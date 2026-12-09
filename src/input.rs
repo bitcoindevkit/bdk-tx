@@ -325,7 +325,9 @@ impl Input {
     /// - `prev_outpoint` - The outpoint being spent.
     /// - `sequence` - The `nSequence` value for this input.
     /// - `psbt_input` - The PSBT input. Must contain at least one of `witness_utxo` or `non_witness_utxo`.
-    /// - `satisfaction_weight` - The estimated weight of the input's witness/scriptSig when satisfied.
+    /// - `satisfaction_weight` - The weight of the satisfied scriptSig and witness, as
+    ///   [`Plan::satisfaction_weight`](miniscript::plan::Plan::satisfaction_weight) returns it.
+    ///   Exclude a legacy input's empty witness; [`InputGroup::weight`] adds it.
     /// - `status` - Confirmation status of the previous transaction, if known.
     /// - `is_coinbase` - Whether the previous output is from a coinbase transaction.
     /// - `absolute_timelock` - Pass `None` if the spending path does not execute `CLTV`. If `Some`,
@@ -828,14 +830,21 @@ impl InputGroup {
             .sum()
     }
 
-    /// Total weight of all contained inputs (excluding input count varint).
+    /// Estimated weight of all contained inputs (excluding input count varint) in a segwit
+    /// transaction, from each input's [`Input::satisfaction_weight`].
+    ///
+    /// A legacy input still serializes an empty witness there, so 1 WU is added for it.
     pub fn weight(&self) -> u64 {
         /// Txin "base" fields include `outpoint` (32+4) and `nSequence` (4) and 1 byte for the scriptSig
         /// length.
         pub const TXIN_BASE_WEIGHT: u64 = (32 + 4 + 4 + 1) * 4;
         self.inputs()
             .iter()
-            .map(|input| TXIN_BASE_WEIGHT + input.satisfaction_weight())
+            .map(|input| {
+                // The empty witness of a legacy input.
+                let empty_witness = u64::from(!input.is_segwit());
+                TXIN_BASE_WEIGHT + input.satisfaction_weight() + empty_witness
+            })
             .sum()
     }
 
